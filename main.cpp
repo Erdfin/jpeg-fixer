@@ -9,12 +9,9 @@
 #include <mutex>
 #include <chrono>
 #include <array>
+#include <argparse/argparse.hpp>
 
 constexpr int MAX_TAIL_SIZE = 10;
-const char* HEALTHY_FILE_A = "hardcoded abspath string 1";
-const char* HEALTHY_FILE_B = "hardcoded abspath string 2";
-const char* ID_A = "id string A";
-const char* ID_B = "id string B";
 
 /*
     CompleteScan and IncompleteHeader -> fixable
@@ -69,7 +66,7 @@ bool isImage(const std::filesystem::path& path) {
     return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".bmp";
 }
 
-int getHealthyJPGHeader(const char* filename, std::vector<uint8_t>* header) {
+int getHealthyJPGHeader(const std::string filename, std::vector<uint8_t>* header) {
     std::ifstream file(filename, std::ios::binary);
 
     if (!file) {
@@ -133,10 +130,51 @@ readPartial(const std::filesystem::path& path, size_t head_size = 65536) {
 }
 
 int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        std::cerr << "Usage: " << std::filesystem::path(argv[0]).filename().string() << " <directory> [--suppress-correct | -S] [--make-fixed-copy | -M]\n";
+    argparse::ArgumentParser program("JPEG-fixer");
+
+    program.add_argument("source");
+
+    program.add_argument("healthy_a")
+        .help("Healthy file A");
+    program.add_argument("healthy_b")
+        .help("Healthy file B");
+
+    program.add_argument("healthy_a_id")
+        .help("Healthy file A identifier string");
+    program.add_argument("healthy_b_id")
+        .help("Healthy file B identifier string");
+
+    program.add_argument("-S", "--suppress-correct")
+        .help("Don't include info on healthy files on logs")
+        .flag();
+
+    program.add_argument("-M", "--make-fixed-copy")
+        .help("Make a fixed copy of recoverable images in a subdirectory")
+        .flag();
+
+    try
+    {
+        program.parse_args(argc, argv);
+    }
+    catch(const std::exception& err)
+    {
+        std::cerr << err.what() << std::endl;
+        std::cerr << program;
         return 1;
     }
+
+    std::filesystem::path dir(program.get<std::string>("source"));
+    if (!std::filesystem::is_directory(dir))
+    {
+        std::cerr << "Invalid source";
+        return 2;
+    }
+    std::filesystem::path fixed_dir = dir / "fixed";
+
+    const std::string HEALTHY_FILE_A = program.get<std::string>("healthy_a");
+    const std::string HEALTHY_FILE_B = program.get<std::string>("healthy_b");;
+    const std::string ID_A = program.get<std::string>("healthy_a_id");;
+    const std::string ID_B = program.get<std::string>("healthy_b_id");;
 
     std::vector<uint8_t> replacement_header_a;
     std::vector<uint8_t> replacement_header_b;
@@ -152,39 +190,22 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    size_t head_size = std::max(replacement_header_a.size(), replacement_header_b.size()) + 5; // +5 for safety padding
+    size_t head_size = // std::max(replacement_header_a.size(), replacement_header_b.size()) + 5; // +5 for safety padding
 
-    bool suppress_correct = false;
-    bool make_fixed_copy = false;
-    if (argc > 2) {
-        if (VALID_OPTIONS.contains(argv[2])) {
-            if (VALID_OPTIONS.at(argv[2]) == Options::SuppressCorrect) suppress_correct = true;
-            if (VALID_OPTIONS.at(argv[2]) == Options::MakeFixedCopy) make_fixed_copy = true;
-        }
-    }
-    if (argc > 3) {
-        if (VALID_OPTIONS.contains(argv[3])) {
-            if (VALID_OPTIONS.at(argv[3]) == Options::SuppressCorrect) suppress_correct = true;
-            if (VALID_OPTIONS.at(argv[3]) == Options::MakeFixedCopy) make_fixed_copy = true;
-        }
-    }
+    bool suppress_correct = program.get<bool>("-S");
+    bool make_fixed_copy  = program.get<bool>("-M");
 
-    if (suppress_correct) printf("Supress correct is ON");
-    else printf("Supress correct is OFF");
+    if (suppress_correct) printf("Suppress correct is ON");
+    else printf("Suppress correct is OFF");
     printf("\n");
 
-    if (make_fixed_copy) printf("Make fixed copy is ON");
+    if (make_fixed_copy)
+    {
+        printf("Make fixed copy is ON");
+        std::filesystem::create_directories(fixed_dir);
+    }
     else printf("Make fixed copy is OFF");
     printf("\n");
-
-    std::filesystem::path dir(argv[1]);
-    if (!std::filesystem::is_directory(dir)) {
-        std::cerr << "Not a directory: " << dir << "\n";
-        return 1;
-    }
-
-    std::filesystem::path fixed_dir = dir / "fixed";
-    std::filesystem::create_directories(fixed_dir);
 
     // Collect paths
     std::cout << "Collecting paths...\n";
